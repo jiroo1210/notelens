@@ -1,0 +1,6 @@
+{
+  "name": "Notelens",
+  "description": "Real-time sheet music camera scanner and interactive audio player for musicians.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

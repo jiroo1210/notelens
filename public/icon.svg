@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="112" fill="#171614"/>
+  <!-- Subtle camera framing corners -->
+  <path d="M116 164V132C116 123.163 123.163 116 132 116H164" stroke="#F8F7F4" stroke-width="14" stroke-linecap="round" opacity="0.45"/>
+  <path d="M396 164V132C396 123.163 388.837 116 380 116H348" stroke="#F8F7F4" stroke-width="14" stroke-linecap="round" opacity="0.45"/>
+  <path d="M116 348V380C116 388.837 123.163 396 132 396H164" stroke="#F8F7F4" stroke-width="14" stroke-linecap="round" opacity="0.45"/>
+  <path d="M396 348V380C396 388.837 388.837 396 380 396H348" stroke="#F8F7F4" stroke-width="14" stroke-linecap="round" opacity="0.45"/>
+  <!-- 5-line subtle staff behind note -->
+  <g stroke="#F8F7F4" stroke-width="4" opacity="0.22">
+    <line x1="128" y1="208" x2="384" y2="208"/>
+    <line x1="128" y1="236" x2="384" y2="236"/>
+    <line x1="128" y1="264" x2="384" y2="264"/>
+    <line x1="128" y1="292" x2="384" y2="292"/>
+    <line x1="128" y1="320" x2="384" y2="320"/>
+  </g>
+  <!-- Beamed eighth note emblem -->
+  <path d="M214 316V180L328 156V292" stroke="#F8F7F4" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M214 214L328 190" stroke="#4F7BFF" stroke-width="18" stroke-linecap="round"/>
+  <ellipse cx="188" cy="316" rx="34" ry="24" transform="rotate(-18 188 316)" fill="#F8F7F4"/>
+  <ellipse cx="302" cy="292" rx="34" ry="24" transform="rotate(-18 302 292)" fill="#4F7BFF"/>
+</svg>
