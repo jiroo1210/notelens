@@ -1,4 +1,10 @@
-import type {InstrumentVoice, MusicNote} from '../types/music';
+import type {
+  InstrumentVoice,
+  MusicNote,
+  SatbMixState,
+  SatbVoicePart,
+} from '../types/music';
+import {DEFAULT_SATB_MIX} from '../types/music';
 import {durationToBeats, midiToFrequency, pitchToMidi} from './musicTheory';
 
 export interface PlaybackCallbacks {
@@ -13,6 +19,50 @@ export interface PlaybackOptions {
   transpose: number;
   loop: boolean;
   metronome: boolean;
+  satbMix?: SatbMixState;
+}
+
+const SATB_PARTS: SatbVoicePart[] = ['soprano', 'alto', 'tenor', 'bass'];
+
+const SATB_PAN: Record<SatbVoicePart, number> = {
+  soprano: -0.22,
+  alto: -0.42,
+  tenor: 0.42,
+  bass: 0.22,
+};
+
+export function isSatbPartAudible(
+  part: SatbVoicePart,
+  mix: SatbMixState = DEFAULT_SATB_MIX
+): boolean {
+  const anySolo = SATB_PARTS.some((p) => mix[p]?.solo);
+  const ctrl = mix[part];
+  if (!ctrl) return true;
+  if (anySolo) {
+    return ctrl.solo && !ctrl.muted;
+  }
+  return !ctrl.muted;
+}
+
+export function getAudibleNoteEntries(
+  note: MusicNote,
+  satbMix: SatbMixState = DEFAULT_SATB_MIX
+): Array<{pitch: string; pan: number; part?: SatbVoicePart}> {
+  if (note.voices) {
+    const entries: Array<{pitch: string; pan: number; part?: SatbVoicePart}> = [];
+    for (const part of SATB_PARTS) {
+      const p = note.voices[part];
+      if (p && p.toUpperCase() !== 'REST' && isSatbPartAudible(part, satbMix)) {
+        entries.push({pitch: p, pan: SATB_PAN[part], part});
+      }
+    }
+    return entries;
+  }
+
+  const allPitches = [note.pitch, ...(note.chord ?? [])].filter(
+    (p) => p && p.toUpperCase() !== 'REST'
+  );
+  return Array.from(new Set(allPitches)).map((pitch) => ({pitch, pan: 0}));
 }
 
 class MusicAudioEngine {
@@ -30,6 +80,7 @@ class MusicAudioEngine {
     transpose: 0,
     loop: false,
     metronome: false,
+    satbMix: DEFAULT_SATB_MIX,
   };
   private callbacks: PlaybackCallbacks | null = null;
 
@@ -58,13 +109,13 @@ class MusicAudioEngine {
       this.masterGain.gain.value = 0.85;
 
       this.dryGain = this.ctx.createGain();
-      this.dryGain.gain.value = 0.82;
+      this.dryGain.gain.value = 0.8;
 
       this.wetGain = this.ctx.createGain();
-      this.wetGain.gain.value = 0.22;
+      this.wetGain.gain.value = 0.25;
 
       this.reverbNode = this.ctx.createConvolver();
-      this.reverbNode.buffer = this.createConcertImpulse(this.ctx, 1.4, 2.6);
+      this.reverbNode.buffer = this.createConcertImpulse(this.ctx, 1.5, 2.5);
 
       this.masterGain.connect(this.dryGain);
       this.dryGain.connect(compressor);
@@ -122,9 +173,38 @@ class MusicAudioEngine {
     for (const p of unique) {
       const midi = pitchToMidi(p);
       if (midi !== null) {
-        this.scheduleVoice(ctx, midi + transpose, now, durationSec, voice, gainScale);
+        this.scheduleVoice(ctx, midi + transpose, now, durationSec, voice, gainScale, 0);
       }
     }
+  }
+
+  public playNoteEvent(
+    note: MusicNote,
+    voice: InstrumentVoice = 'piano',
+    transpose = 0,
+    satbMix: SatbMixState = DEFAULT_SATB_MIX,
+    durationSec = 0.7
+  ): string[] {
+    const ctx = this.ensureContext();
+    const now = ctx.currentTime + 0.01;
+    const entries = getAudibleNoteEntries(note, satbMix);
+    const gainScale = entries.length > 1 ? 0.75 / Math.sqrt(entries.length) : 0.78;
+
+    for (const entry of entries) {
+      const midi = pitchToMidi(entry.pitch);
+      if (midi !== null) {
+        this.scheduleVoice(
+          ctx,
+          midi + transpose,
+          now,
+          durationSec,
+          voice,
+          gainScale,
+          entry.pan
+        );
+      }
+    }
+    return entries.map((e) => e.pitch);
   }
 
   public playSequence(
@@ -154,7 +234,6 @@ class MusicAudioEngine {
     this.schedulerId = window.setInterval(() => {
       if (!this.isPlaying || !this.ctx) return;
 
-      // Optional metronome scheduling
       while (
         this.options.metronome &&
         this.nextBeatTime < this.ctx.currentTime + scheduleAheadTime
@@ -188,15 +267,12 @@ class MusicAudioEngine {
         const secondsPerBeat = 60 / Math.max(40, Math.min(220, this.options.tempo));
         const durSec = Math.max(0.09, beats * secondsPerBeat);
 
-        const allPitches = [note.pitch, ...(note.chord ?? [])].filter(
-          (p) => p && p.toUpperCase() !== 'REST'
-        );
-        const uniquePitches = Array.from(new Set(allPitches));
+        const entries = getAudibleNoteEntries(note, this.options.satbMix);
         const gainScale =
-          uniquePitches.length > 1 ? 0.7 / Math.sqrt(uniquePitches.length) : 0.75;
+          entries.length > 1 ? 0.72 / Math.sqrt(entries.length) : 0.76;
 
-        for (const p of uniquePitches) {
-          const midi = pitchToMidi(p);
+        for (const entry of entries) {
+          const midi = pitchToMidi(entry.pitch);
           if (midi !== null) {
             this.scheduleVoice(
               this.ctx,
@@ -204,16 +280,18 @@ class MusicAudioEngine {
               this.nextNoteTime,
               durSec,
               this.options.voice,
-              gainScale
+              gainScale,
+              entry.pan
             );
           }
         }
 
+        const activePitches = entries.map((e) => e.pitch);
         const delayMs = Math.max(0, (this.nextNoteTime - this.ctx.currentTime) * 1000);
         const timerId = window.setTimeout(() => {
           if (!this.isPlaying) return;
           this.callbacks?.onNoteIndexChange(idx);
-          this.callbacks?.onActivePitchesChange(uniquePitches);
+          this.callbacks?.onActivePitchesChange(activePitches);
         }, delayMs);
         this.uiTimers.push(timerId);
 
@@ -268,17 +346,101 @@ class MusicAudioEngine {
     osc.stop(time + 0.05);
   }
 
+  private connectDestination(ctx: AudioContext, node: AudioNode, pan: number): void {
+    if (!this.masterGain) return;
+    if (pan !== 0 && typeof ctx.createStereoPanner === 'function') {
+      const panner = ctx.createStereoPanner();
+      panner.pan.value = Math.max(-1, Math.min(1, pan));
+      node.connect(panner);
+      panner.connect(this.masterGain);
+    } else {
+      node.connect(this.masterGain);
+    }
+  }
+
   private scheduleVoice(
     ctx: AudioContext,
     midi: number,
     startTime: number,
     duration: number,
     voice: InstrumentVoice,
-    velocityGain: number
+    velocityGain: number,
+    pan: number
   ): void {
     if (!this.masterGain) return;
     const freq = midiToFrequency(midi);
     const noteGain = ctx.createGain();
+    this.connectDestination(ctx, noteGain, pan);
+
+    if (voice === 'choir') {
+      // Warm vocal "Aah" formant synthesis for SATB choral rehearsal
+      const osc1 = ctx.createOscillator();
+      const osc2 = ctx.createOscillator();
+      const oscSub = ctx.createOscillator();
+      osc1.type = 'sawtooth';
+      osc2.type = 'triangle';
+      oscSub.type = 'sine';
+      osc1.frequency.setValueAtTime(freq, startTime);
+      osc2.frequency.setValueAtTime(freq * 1.0035, startTime);
+      oscSub.frequency.setValueAtTime(freq, startTime);
+
+      const vibrato = ctx.createOscillator();
+      const vibGain = ctx.createGain();
+      vibrato.type = 'sine';
+      vibrato.frequency.setValueAtTime(5.1, startTime);
+      vibGain.gain.value = freq * 0.006;
+      vibrato.connect(vibGain);
+      vibGain.connect(osc1.frequency);
+      vibGain.connect(osc2.frequency);
+
+      // Vowel "Ah" formant bandpass + gentle warmth lowpass
+      const formant1 = ctx.createBiquadFilter();
+      formant1.type = 'bandpass';
+      formant1.frequency.setValueAtTime(720, startTime);
+      formant1.Q.value = 2.8;
+
+      const formant2 = ctx.createBiquadFilter();
+      formant2.type = 'bandpass';
+      formant2.frequency.setValueAtTime(1180, startTime);
+      formant2.Q.value = 3.2;
+
+      const warmth = ctx.createBiquadFilter();
+      warmth.type = 'lowpass';
+      warmth.frequency.setValueAtTime(Math.min(2600, Math.max(950, freq * 3.5)), startTime);
+
+      const subGain = ctx.createGain();
+      subGain.gain.value = 0.42;
+
+      const attack = Math.min(0.14, duration * 0.3);
+      const release = Math.min(0.28, Math.max(0.14, duration * 0.28));
+      const endTime = startTime + duration + release;
+
+      noteGain.gain.setValueAtTime(0.0001, startTime);
+      noteGain.gain.linearRampToValueAtTime(velocityGain * 0.72, startTime + attack);
+      noteGain.gain.setValueAtTime(velocityGain * 0.66, startTime + duration * 0.9);
+      noteGain.gain.exponentialRampToValueAtTime(0.0001, endTime);
+
+      osc1.connect(formant1);
+      osc1.connect(formant2);
+      osc2.connect(warmth);
+      oscSub.connect(subGain);
+      subGain.connect(noteGain);
+
+      formant1.connect(noteGain);
+      formant2.connect(noteGain);
+      warmth.connect(noteGain);
+
+      osc1.start(startTime);
+      osc2.start(startTime);
+      oscSub.start(startTime);
+      vibrato.start(startTime);
+
+      osc1.stop(endTime + 0.02);
+      osc2.stop(endTime + 0.02);
+      oscSub.stop(endTime + 0.02);
+      vibrato.stop(endTime + 0.02);
+      return;
+    }
 
     if (voice === 'piano') {
       const filter = ctx.createBiquadFilter();
@@ -308,7 +470,6 @@ class MusicAudioEngine {
       noteGain.gain.exponentialRampToValueAtTime(0.0001, endTime);
 
       filter.connect(noteGain);
-      noteGain.connect(this.masterGain);
 
       for (const h of harmonics) {
         const osc = ctx.createOscillator();
@@ -355,7 +516,6 @@ class MusicAudioEngine {
       g1.connect(filter);
       g2.connect(filter);
       filter.connect(noteGain);
-      noteGain.connect(this.masterGain);
 
       osc1.start(startTime);
       osc2.start(startTime);
@@ -393,7 +553,6 @@ class MusicAudioEngine {
       osc.connect(noteGain);
       harmonic.connect(hGain);
       hGain.connect(noteGain);
-      noteGain.connect(this.masterGain);
 
       osc.start(startTime);
       harmonic.start(startTime);
@@ -426,7 +585,6 @@ class MusicAudioEngine {
       osc1.connect(filter);
       osc2.connect(filter);
       filter.connect(noteGain);
-      noteGain.connect(this.masterGain);
 
       osc1.start(startTime);
       osc2.start(startTime);
@@ -455,7 +613,6 @@ class MusicAudioEngine {
     osc.connect(noteGain);
     overtone.connect(ovGain);
     ovGain.connect(noteGain);
-    noteGain.connect(this.masterGain);
 
     osc.start(startTime);
     overtone.start(startTime);

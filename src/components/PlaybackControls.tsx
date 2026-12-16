@@ -37,6 +37,7 @@ interface PlaybackControlsProps {
 
 const VOICES: Array<{id: InstrumentVoice; label: string}> = [
   {id: 'piano', label: 'Grand Piano'},
+  {id: 'choir', label: 'Choir Ensemble'},
   {id: 'guitar', label: 'Acoustic Guitar'},
   {id: 'flute', label: 'Concert Flute'},
   {id: 'strings', label: 'Warm Strings'},

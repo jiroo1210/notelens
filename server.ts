@@ -77,12 +77,19 @@ const SCORE_SCHEMA = {
     title: {
       type: 'string',
       description:
-        'Visible piece title on the sheet music, or a short musical label like "Treble Melody in G Major".',
+        'Visible piece title on the sheet music, or a short musical label like "SATB Chorale in G Major".',
+    },
+    scoreFormat: {
+      type: 'string',
+      enum: ['single', 'satb'],
+      description:
+        'Use "satb" if the sheet shows four-part choral notation (either 4-staff open SATB score or 2-staff hymnal/short-score grand staff with Soprano/Alto in treble and Tenor/Bass in bass); otherwise "single".',
     },
     clef: {
       type: 'string',
-      enum: ['treble', 'bass'],
-      description: 'Primary clef of the scanned staff.',
+      enum: ['treble', 'bass', 'satb'],
+      description:
+        'Primary clef: "satb" for 4-part SATB choral grand/open scores, otherwise "treble" or "bass".',
     },
     keySignature: {
       type: 'string',
@@ -108,20 +115,31 @@ const SCORE_SCHEMA = {
     notes: {
       type: 'array',
       description:
-        'Sequential list of notes and rests read strictly left-to-right, top-to-bottom across measures.',
+        'Sequential list of beats/events read strictly left-to-right, system-by-system across measures.',
       items: {
         type: 'object',
         properties: {
           pitch: {
             type: 'string',
             description:
-              'Primary melody pitch in scientific pitch notation (e.g., "C4", "F#4", "Bb4", "E5") with key-signature accidentals ALREADY applied, or "REST" for a rest.',
+              'Primary melody pitch (or Soprano pitch in SATB) in scientific pitch notation (e.g., "C4", "F#4", "Bb4") with key-signature accidentals ALREADY applied, or "REST".',
           },
           chord: {
             type: 'array',
             items: {type: 'string'},
             description:
-              'Optional additional simultaneous pitches if the beat contains a chord or harmony note.',
+              'Optional additional simultaneous pitches if the beat contains harmony notes.',
+          },
+          voices: {
+            type: 'object',
+            description:
+              'Required when scoreFormat is "satb". Exact pitch (or "REST") for each of the four choral parts sounding on this beat, with key-signature accidentals applied.',
+            properties: {
+              soprano: {type: 'string', description: 'Soprano pitch (typical range C4–A5) or "REST".'},
+              alto: {type: 'string', description: 'Alto pitch (typical range G3–E5) or "REST".'},
+              tenor: {type: 'string', description: 'Tenor pitch (typical range C3–A4, sounding pitch) or "REST".'},
+              bass: {type: 'string', description: 'Bass pitch (typical range E2–E4) or "REST".'},
+            },
           },
           duration: {
             type: 'string',
@@ -134,11 +152,15 @@ const SCORE_SCHEMA = {
               'eighth',
               'sixteenth',
             ],
-            description: 'Rhythmic duration of this note or rest.',
+            description: 'Rhythmic duration of this beat/note.',
           },
           measure: {
             type: 'integer',
             description: '1-indexed measure number.',
+          },
+          lyric: {
+            type: 'string',
+            description: 'Optional lyric syllable aligned with this beat if readable.',
           },
         },
         required: ['pitch', 'duration'],
@@ -148,6 +170,7 @@ const SCORE_SCHEMA = {
   required: [
     'detected',
     'title',
+    'scoreFormat',
     'clef',
     'keySignature',
     'timeSignature',
@@ -157,27 +180,23 @@ const SCORE_SCHEMA = {
   ],
 };
 
-const SYSTEM_INSTRUCTION = `You are a precision Optical Music Recognition (OMR) engine for musicians.
-Analyze the provided camera frame or sheet music photo and transcribe the visible musical notation accurately.
+const SYSTEM_INSTRUCTION = `You are a precision Optical Music Recognition (OMR) engine for musicians and choral singers.
+Analyze the provided camera frame or sheet music photo and transcribe the visible musical notation accurately—including single-line instrumental/vocal scores AND four-part SATB choral scores.
 
 Strict rules:
-1. First verify whether actual musical notation (staves with notes, sheet music, lead sheet, or printed score) is visible. If no readable notation is visible, set detected=false and notes=[], and give a short actionable message (e.g., "Hold the camera closer and align the musical staff horizontally.").
-2. Read notes strictly left-to-right, system-by-system (top-to-bottom).
-3. Identify the clef (treble or bass), key signature, and time signature carefully.
-4. CRITICAL: Apply the key signature's sharps or flats directly into every note's pitch string! For example, in G major (one sharp on F), an F notehead on the staff MUST be output as "F#4" or "F#5" unless canceled by a natural sign.
-5. Check notehead vertical position on lines and spaces carefully:
-   - Treble clef lines (bottom to top): E4, G4, B4, D5, F5. Spaces: F4, A4, C5, E5. Middle C (one ledger line below) is C4.
-   - Bass clef lines (bottom to top): G2, B2, D3, F3, A3. Spaces: A2, C3, E3, G3.
-6. Identify rhythmic durations accurately:
-   - Hollow notehead without stem = "whole"
-   - Hollow notehead with stem + dot = "dotted-half"
-   - Hollow notehead with stem = "half"
-   - Filled notehead with stem + dot = "dotted-quarter"
-   - Filled notehead with stem = "quarter"
-   - Filled notehead with single flag or single beam = "eighth"
-   - Filled notehead with double flag or double beam = "sixteenth"
-7. If a piano grand staff or chord is visible, put the top melody pitch in "pitch" and include accompanying harmony notes in "chord".
-8. Transcribe up to 64 notes from the clearest visible measures so playback is crisp and immediate.`;
+1. First verify whether actual musical notation (staves with notes, sheet music, choral octavo, hymnal, or printed score) is visible. If no readable notation is visible, set detected=false and notes=[], and give a short actionable message.
+2. Read beats strictly left-to-right, system-by-system (top-to-bottom).
+3. Detect whether the sheet is SATB choral notation:
+   - Two-staff SATB short score / hymnal: Top staff is Treble clef with Soprano (stems up) + Alto (stems down); bottom staff is Bass clef with Tenor (stems up) + Bass (stems down).
+   - Four-staff open SATB choral score: Four linked staves from top to bottom — Soprano (treble), Alto (treble), Tenor (treble-8vb, sounding ONE OCTAVE LOWER than written treble, e.g., written C5 sounds C4; or bass clef), and Bass (bass clef).
+   - When SATB is detected (or requested by the SATB hint), set scoreFormat="satb", clef="satb", and populate voices: { soprano, alto, tenor, bass } on EVERY beat! Also set "pitch" to the soprano note (or highest active voice) and include any lyrics syllables in "lyric".
+4. CRITICAL: Apply the key signature's sharps or flats directly into EVERY pitch string across all voices! For example, in G major (1 sharp on F), an F on any staff MUST be output as "F#4", "F#3", etc., unless canceled by a natural sign.
+5. Check notehead vertical positions carefully:
+   - Treble clef lines (bottom to top): E4, G4, B4, D5, F5. Spaces: F4, A4, C5, E5. Middle C (1 ledger line below) = C4.
+   - Treble-8vb (Tenor clef with small 8 below): sounds one octave lower than treble (lines E3, G3, B3, D4, F4; spaces F3, A3, C4, E4).
+   - Bass clef lines (bottom to top): G2, B2, D3, F3, A3. Spaces: A2, C3, E3, G3. Middle C (1 ledger line above) = C4.
+6. Identify rhythmic durations accurately: whole, dotted-half, half, dotted-quarter, quarter, eighth, sixteenth.
+7. Transcribe up to 64 beats from the clearest visible measures so playback is crisp and immediate.`;
 
 app.get('/api/health', (_req, res) => {
   res.json({ok: true});
@@ -206,9 +225,11 @@ app.post('/api/scan-score', async (req, res) => {
     const ai = getGeminiClient();
 
     const promptText =
-      clefHint === 'treble' || clefHint === 'bass'
-        ? `Scan this sheet music frame and extract all readable notes in order. Hint: the musician expects primarily ${clefHint} clef.`
-        : 'Scan this sheet music frame and extract all readable notes, clef, key signature, time signature, and tempo in order.';
+      clefHint === 'satb'
+        ? 'Scan this SATB four-part choral sheet music and extract Soprano, Alto, Tenor, and Bass pitches on every beat in order, applying the key signature to all four voices.'
+        : clefHint === 'treble' || clefHint === 'bass'
+          ? `Scan this sheet music frame and extract all readable notes in order. Hint: the musician expects primarily ${clefHint} clef.`
+          : 'Scan this sheet music frame (single-staff or SATB 4-part choral score) and extract all readable notes, voice parts, clef, key signature, time signature, and tempo in order.';
 
     const interaction = await ai.interactions.create({
       model: 'gemini-4-hydrogen',
@@ -243,31 +264,80 @@ app.post('/api/scan-score', async (req, res) => {
 
     const parsed = JSON.parse(rawText);
 
-    const sanitizedNotes = Array.isArray(parsed.notes)
-      ? parsed.notes
-          .slice(0, 96)
-          .map((n: Record<string, unknown>, idx: number) => {
-            const pitch = sanitizePitch(n.pitch);
-            const duration =
-              typeof n.duration === 'string' && VALID_DURATIONS.has(n.duration)
-                ? n.duration
-                : 'quarter';
-            const chord = Array.isArray(n.chord)
-              ? n.chord
-                  .map((c) => sanitizePitch(c))
-                  .filter((c) => c !== 'REST' && c !== pitch)
-              : undefined;
-            return {
-              pitch,
-              ...(chord && chord.length > 0 ? {chord} : {}),
-              duration,
-              measure:
-                typeof n.measure === 'number' && n.measure >= 1
-                  ? Math.round(n.measure)
-                  : Math.floor(idx / 4) + 1,
-            };
-          })
-      : [];
+    const rawNotes = Array.isArray(parsed.notes) ? parsed.notes.slice(0, 96) : [];
+    const hasSatbVoices = rawNotes.some(
+      (n: Record<string, unknown>) =>
+        n && typeof n.voices === 'object' && n.voices !== null
+    );
+    const isSatb =
+      parsed.scoreFormat === 'satb' ||
+      parsed.clef === 'satb' ||
+      (clefHint === 'satb' && hasSatbVoices) ||
+      hasSatbVoices;
+
+    const sanitizedNotes = rawNotes.map((n: Record<string, unknown>, idx: number) => {
+      const duration =
+        typeof n.duration === 'string' && VALID_DURATIONS.has(n.duration)
+          ? n.duration
+          : 'quarter';
+
+      const rawVoices =
+        n.voices && typeof n.voices === 'object'
+          ? (n.voices as Record<string, unknown>)
+          : null;
+
+      const voices =
+        isSatb && rawVoices
+          ? {
+              soprano: sanitizePitch(rawVoices.soprano ?? n.pitch),
+              alto: sanitizePitch(rawVoices.alto),
+              tenor: sanitizePitch(rawVoices.tenor),
+              bass: sanitizePitch(rawVoices.bass),
+            }
+          : undefined;
+
+      let pitch = sanitizePitch(n.pitch);
+      if (pitch === 'REST' && voices) {
+        pitch =
+          voices.soprano !== 'REST'
+            ? voices.soprano
+            : voices.alto !== 'REST'
+              ? voices.alto
+              : voices.tenor !== 'REST'
+                ? voices.tenor
+                : voices.bass;
+      }
+
+      const chordFromVoices = voices
+        ? [voices.soprano, voices.alto, voices.tenor, voices.bass].filter(
+            (p) => p !== 'REST' && p !== pitch
+          )
+        : [];
+
+      const chordFromField = Array.isArray(n.chord)
+        ? n.chord
+            .map((c) => sanitizePitch(c))
+            .filter((c) => c !== 'REST' && c !== pitch)
+        : [];
+
+      const mergedChord = Array.from(new Set([...chordFromVoices, ...chordFromField]));
+      const lyric =
+        typeof n.lyric === 'string' && n.lyric.trim()
+          ? n.lyric.trim().slice(0, 24)
+          : undefined;
+
+      return {
+        pitch,
+        ...(mergedChord.length > 0 ? {chord: mergedChord} : {}),
+        ...(voices ? {voices} : {}),
+        duration,
+        measure:
+          typeof n.measure === 'number' && n.measure >= 1
+            ? Math.round(n.measure)
+            : Math.floor(idx / 4) + 1,
+        ...(lyric ? {lyric} : {}),
+      };
+    });
 
     const detected = Boolean(parsed.detected) && sanitizedNotes.length > 0;
 
@@ -282,8 +352,11 @@ app.post('/api/scan-score', async (req, res) => {
       title:
         typeof parsed.title === 'string' && parsed.title.trim()
           ? parsed.title.trim()
-          : 'Scanned Musical Phrase',
-      clef: parsed.clef === 'bass' ? 'bass' : 'treble',
+          : isSatb
+            ? 'Scanned SATB Chorale'
+            : 'Scanned Musical Phrase',
+      scoreFormat: isSatb ? 'satb' : 'single',
+      clef: isSatb ? 'satb' : parsed.clef === 'bass' ? 'bass' : 'treble',
       keySignature:
         typeof parsed.keySignature === 'string' && parsed.keySignature.trim()
           ? parsed.keySignature.trim()
@@ -295,7 +368,9 @@ app.post('/api/scan-score', async (req, res) => {
       tempo:
         typeof parsed.tempo === 'number' && Number.isFinite(parsed.tempo)
           ? Math.max(45, Math.min(200, Math.round(parsed.tempo)))
-          : 100,
+          : isSatb
+            ? 88
+            : 100,
       confidence:
         parsed.confidence === 'high' || parsed.confidence === 'low'
           ? parsed.confidence
@@ -339,8 +414,11 @@ app.post('/api/scan-score', async (req, res) => {
 
 async function startServer() {
   const httpServer = http.createServer(app);
+  const isDev =
+    process.env.NODE_ENV === 'development' ||
+    process.env.npm_lifecycle_event === 'dev';
 
-  if (process.env.NODE_ENV !== 'production') {
+  if (isDev) {
     const {createServer: createViteServer} = await import('vite');
     const vite = await createViteServer({
       server: {

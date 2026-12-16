@@ -110,6 +110,12 @@ export const ScoreLibrary: React.FC<ScoreLibraryProps> = ({
                     </h3>
                     <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#66635C]">
                       <span>{score.composer || (isUserScan ? 'Scanned Score' : 'Practice Piece')}</span>
+                      {score.clef === 'satb' && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-semibold text-[#2451D6]">SATB</span>
+                        </>
+                      )}
                       <span aria-hidden="true">·</span>
                       <span>{score.keySignature}</span>
                       <span aria-hidden="true">·</span>
@@ -117,7 +123,9 @@ export const ScoreLibrary: React.FC<ScoreLibraryProps> = ({
                       <span aria-hidden="true">·</span>
                       <span className="font-mono tabular-nums">{score.tempo} BPM</span>
                       <span aria-hidden="true">·</span>
-                      <span className="font-mono tabular-nums">{score.notes.length} notes</span>
+                      <span className="font-mono tabular-nums">
+                        {score.notes.length} {score.clef === 'satb' ? 'beats' : 'notes'}
+                      </span>
                     </div>
                   </div>
                 </div>

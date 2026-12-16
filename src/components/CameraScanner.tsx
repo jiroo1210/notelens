@@ -163,6 +163,7 @@ export const CameraScanner: React.FC<CameraScannerProps> = ({
         const scannedScore: ScannedScore = {
           id: `scan-${Date.now()}`,
           title: data.title,
+          scoreFormat: data.scoreFormat || (data.clef === 'satb' ? 'satb' : 'single'),
           clef: data.clef,
           keySignature: data.keySignature,
           timeSignature: data.timeSignature,
@@ -175,6 +176,7 @@ export const CameraScanner: React.FC<CameraScannerProps> = ({
             id: `sn-${Date.now()}-${idx}`,
             pitch: n.pitch,
             chord: n.chord,
+            voices: n.voices,
             duration: n.duration,
             measure: n.measure,
             lyric: n.lyric,
@@ -182,7 +184,9 @@ export const CameraScanner: React.FC<CameraScannerProps> = ({
         };
 
         setScanFeedback(
-          `Detected ${scannedScore.notes.length} notes in ${scannedScore.keySignature} (${scannedScore.timeSignature}).`
+          scannedScore.clef === 'satb'
+            ? `Detected SATB 4-part score (${scannedScore.notes.length} beats) in ${scannedScore.keySignature}.`
+            : `Detected ${scannedScore.notes.length} notes in ${scannedScore.keySignature} (${scannedScore.timeSignature}).`
         );
         onScoreScanned(scannedScore, autoPlayOnScan);
       } catch (err) {
@@ -402,14 +406,33 @@ export const CameraScanner: React.FC<CameraScannerProps> = ({
                 <span className="absolute left-0 bottom-0 h-5 w-5 border-l-2 border-b-2 border-white/85 rounded-bl-sm" />
                 <span className="absolute right-0 bottom-0 h-5 w-5 border-r-2 border-b-2 border-white/85 rounded-br-sm" />
 
-                {/* Subtle horizontal 5-line staff alignment guide */}
-                <div className="absolute inset-x-4 top-1/2 -translate-y-1/2 flex flex-col gap-2.5 opacity-30">
-                  <div className="h-px w-full bg-white" />
-                  <div className="h-px w-full bg-white" />
-                  <div className="h-px w-full bg-white" />
-                  <div className="h-px w-full bg-white" />
-                  <div className="h-px w-full bg-white" />
-                </div>
+                {/* Subtle horizontal staff alignment guide (Grand Staff when SATB hint active) */}
+                {clefHint === 'satb' ? (
+                  <div className="absolute inset-x-4 top-1/2 -translate-y-1/2 flex flex-col gap-5 opacity-35">
+                    <div className="flex flex-col gap-1.5">
+                      <div className="h-px w-full bg-white" />
+                      <div className="h-px w-full bg-white" />
+                      <div className="h-px w-full bg-white" />
+                      <div className="h-px w-full bg-white" />
+                      <div className="h-px w-full bg-white" />
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <div className="h-px w-full bg-white" />
+                      <div className="h-px w-full bg-white" />
+                      <div className="h-px w-full bg-white" />
+                      <div className="h-px w-full bg-white" />
+                      <div className="h-px w-full bg-white" />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="absolute inset-x-4 top-1/2 -translate-y-1/2 flex flex-col gap-2.5 opacity-30">
+                    <div className="h-px w-full bg-white" />
+                    <div className="h-px w-full bg-white" />
+                    <div className="h-px w-full bg-white" />
+                    <div className="h-px w-full bg-white" />
+                    <div className="h-px w-full bg-white" />
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -536,20 +559,27 @@ export const CameraScanner: React.FC<CameraScannerProps> = ({
       {/* Scanner Preferences Strip (Clean, unboxed controls) */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-white px-4 py-3 border border-[#E6E3DC]">
         <div className="flex items-center gap-2">
-          <span className="text-xs font-medium text-[#66635C]">Clef Hint</span>
+          <span className="text-xs font-medium text-[#66635C]">Score Mode</span>
           <div className="flex items-center gap-1 rounded-lg bg-[#F3F1EC] p-1">
-            {(['auto', 'treble', 'bass'] as const).map((option) => (
+            {(
+              [
+                {id: 'auto', label: 'Auto'},
+                {id: 'treble', label: 'Treble'},
+                {id: 'bass', label: 'Bass'},
+                {id: 'satb', label: 'SATB'},
+              ] as const
+            ).map((option) => (
               <button
-                key={option}
+                key={option.id}
                 type="button"
-                onClick={() => setClefHint(option)}
-                className={`min-h-[34px] rounded-md px-2.5 py-1 text-xs font-medium capitalize transition whitespace-nowrap shrink-0 cursor-pointer ${
-                  clefHint === option
+                onClick={() => setClefHint(option.id)}
+                className={`min-h-[34px] rounded-md px-2.5 py-1 text-xs font-medium transition whitespace-nowrap shrink-0 cursor-pointer ${
+                  clefHint === option.id
                     ? 'bg-white text-[#171614] shadow-xs'
                     : 'text-[#66635C] hover:text-[#171614]'
                 }`}
               >
-                {option}
+                {option.label}
               </button>
             ))}
           </div>

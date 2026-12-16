@@ -1,11 +1,19 @@
 import {useCallback, useEffect, useMemo, useState} from 'react';
 import {BookOpen, Camera, Music2, Pause, Play} from 'lucide-react';
-import type {InstrumentVoice, MusicNote, ScannedScore} from './types/music';
+import type {
+  InstrumentVoice,
+  MusicNote,
+  SatbMixState,
+  SatbVoicePart,
+  ScannedScore,
+} from './types/music';
+import {DEFAULT_SATB_MIX} from './types/music';
 import {SAMPLE_SCORES} from './lib/sampleScores';
 import {audioEngine} from './lib/audioEngine';
 import {getTotalDurationSeconds} from './lib/musicTheory';
 import {CameraScanner} from './components/CameraScanner';
 import {SheetStaff} from './components/SheetStaff';
+import {SatbMixer} from './components/SatbMixer';
 import {PlaybackControls} from './components/PlaybackControls';
 import {PianoKeyboard} from './components/PianoKeyboard';
 import {ScoreLibrary} from './components/ScoreLibrary';
@@ -27,6 +35,15 @@ function loadSavedScores(): ScannedScore[] {
   }
 }
 
+function cloneDefaultMix(): SatbMixState {
+  return {
+    soprano: {...DEFAULT_SATB_MIX.soprano},
+    alto: {...DEFAULT_SATB_MIX.alto},
+    tenor: {...DEFAULT_SATB_MIX.tenor},
+    bass: {...DEFAULT_SATB_MIX.bass},
+  };
+}
+
 export default function App() {
   const isOnline = useOnlineStatus();
 
@@ -37,18 +54,24 @@ export default function App() {
     return existing[0] ?? SAMPLE_SCORES[0];
   });
 
+  const isSatbScore =
+    currentScore.clef === 'satb' || currentScore.scoreFormat === 'satb';
+
   const [isPlaying, setIsPlaying] = useState(false);
   const [activeNoteIndex, setActiveNoteIndex] = useState<number | null>(null);
   const [selectedNoteIndex, setSelectedNoteIndex] = useState<number | null>(null);
   const [activePitches, setActivePitches] = useState<string[]>([]);
 
   const [tempo, setTempo] = useState<number>(currentScore.tempo);
-  const [voice, setVoice] = useState<InstrumentVoice>('piano');
+  const [voice, setVoice] = useState<InstrumentVoice>(() =>
+    currentScore.clef === 'satb' ? 'choir' : 'piano'
+  );
   const [transpose, setTranspose] = useState<number>(0);
   const [loop, setLoop] = useState<boolean>(false);
   const [metronome, setMetronome] = useState<boolean>(false);
   const [showNoteLabels, setShowNoteLabels] = useState<boolean>(true);
   const [autoPlayOnScan, setAutoPlayOnScan] = useState<boolean>(true);
+  const [satbMix, setSatbMix] = useState<SatbMixState>(() => cloneDefaultMix());
 
   useEffect(() => {
     try {
@@ -59,8 +82,8 @@ export default function App() {
   }, [savedScores]);
 
   useEffect(() => {
-    audioEngine.updateOptions({tempo, voice, transpose, loop, metronome});
-  }, [tempo, voice, transpose, loop, metronome]);
+    audioEngine.updateOptions({tempo, voice, transpose, loop, metronome, satbMix});
+  }, [tempo, voice, transpose, loop, metronome, satbMix]);
 
   useEffect(() => {
     return () => {
@@ -69,17 +92,23 @@ export default function App() {
   }, []);
 
   const startPlayback = useCallback(
-    (score: ScannedScore, fromIndex = 0, overrideTempo?: number) => {
-      const effectiveTempo = overrideTempo ?? tempo;
+    (
+      score: ScannedScore,
+      fromIndex = 0,
+      overrideTempo?: number,
+      overrideVoice?: InstrumentVoice,
+      overrideMix?: SatbMixState
+    ) => {
       audioEngine.playSequence(
         score.notes,
         fromIndex,
         {
-          tempo: effectiveTempo,
-          voice,
+          tempo: overrideTempo ?? tempo,
+          voice: overrideVoice ?? voice,
           transpose,
           loop,
           metronome,
+          satbMix: overrideMix ?? satbMix,
         },
         {
           onNoteIndexChange: setActiveNoteIndex,
@@ -88,7 +117,7 @@ export default function App() {
         }
       );
     },
-    [loop, metronome, tempo, transpose, voice]
+    [loop, metronome, satbMix, tempo, transpose, voice]
   );
 
   const handleTogglePlay = useCallback(() => {
@@ -115,33 +144,45 @@ export default function App() {
   const handleScoreScanned = useCallback(
     (scanned: ScannedScore, shouldAutoPlay: boolean) => {
       audioEngine.stop();
+      const freshMix = cloneDefaultMix();
+      const nextVoice: InstrumentVoice =
+        scanned.clef === 'satb' ? 'choir' : voice === 'choir' ? 'piano' : voice;
+
       setCurrentScore(scanned);
       setTempo(scanned.tempo);
+      setVoice(nextVoice);
       setTranspose(0);
+      setSatbMix(freshMix);
       setSelectedNoteIndex(null);
       setSavedScores((prev) => [scanned, ...prev].slice(0, 30));
 
       if (shouldAutoPlay) {
-        startPlayback(scanned, 0, scanned.tempo);
+        startPlayback(scanned, 0, scanned.tempo, nextVoice, freshMix);
       }
     },
-    [startPlayback]
+    [startPlayback, voice]
   );
 
   const handleSelectScore = useCallback(
     (score: ScannedScore, autoPlay = false) => {
       audioEngine.stop();
+      const freshMix = cloneDefaultMix();
+      const nextVoice: InstrumentVoice =
+        score.clef === 'satb' ? 'choir' : voice === 'choir' ? 'piano' : voice;
+
       setCurrentScore(score);
       setTempo(score.tempo);
+      setVoice(nextVoice);
       setTranspose(0);
+      setSatbMix(freshMix);
       setSelectedNoteIndex(null);
       setActiveTab('score');
 
       if (autoPlay) {
-        startPlayback(score, 0, score.tempo);
+        startPlayback(score, 0, score.tempo, nextVoice, freshMix);
       }
     },
-    [startPlayback]
+    [startPlayback, voice]
   );
 
   const handleDeleteScore = useCallback(
@@ -161,17 +202,17 @@ export default function App() {
       const note = currentScore.notes[index];
       if (!note) return;
       setSelectedNoteIndex((prev) => (prev === index ? null : index));
-      if (note.pitch.toUpperCase() !== 'REST') {
-        audioEngine.playSingleNote(note.pitch, voice, transpose, 0.55, note.chord);
-        setActivePitches([note.pitch, ...(note.chord ?? [])]);
+      const played = audioEngine.playNoteEvent(note, voice, transpose, satbMix, 0.65);
+      if (played.length > 0) {
+        setActivePitches(played);
         window.setTimeout(() => {
           if (!audioEngine.getIsPlaying()) {
             setActivePitches([]);
           }
-        }, 380);
+        }, 420);
       }
     },
-    [currentScore.notes, transpose, voice]
+    [currentScore.notes, satbMix, transpose, voice]
   );
 
   const handleUpdateNote = useCallback(
@@ -189,19 +230,13 @@ export default function App() {
         }
 
         const editedNote = nextNotes[index];
-        if (editedNote && editedNote.pitch.toUpperCase() !== 'REST') {
-          audioEngine.playSingleNote(
-            editedNote.pitch,
-            voice,
-            transpose,
-            0.48,
-            editedNote.chord
-          );
+        if (editedNote) {
+          audioEngine.playNoteEvent(editedNote, voice, transpose, satbMix, 0.55);
         }
         return nextScore;
       });
     },
-    [transpose, voice]
+    [satbMix, transpose, voice]
   );
 
   const handleDeleteNote = useCallback((index: number) => {
@@ -217,6 +252,47 @@ export default function App() {
     });
     setSelectedNoteIndex(null);
   }, []);
+
+  const handleToggleSolo = useCallback((part: SatbVoicePart) => {
+    setSatbMix((prev) => ({
+      ...prev,
+      [part]: {
+        muted: false,
+        solo: !prev[part].solo,
+      },
+    }));
+  }, []);
+
+  const handleToggleMute = useCallback((part: SatbVoicePart) => {
+    setSatbMix((prev) => ({
+      ...prev,
+      [part]: {
+        muted: !prev[part].muted,
+        solo: !prev[part].muted ? false : prev[part].solo,
+      },
+    }));
+  }, []);
+
+  const handleResetMix = useCallback(() => {
+    setSatbMix(cloneDefaultMix());
+  }, []);
+
+  const handleAuditionPart = useCallback(
+    (part: SatbVoicePart) => {
+      const refIdx = activeNoteIndex ?? selectedNoteIndex ?? 0;
+      const refNote = currentScore.notes[refIdx] ?? currentScore.notes[0];
+      const pitch = refNote?.voices?.[part];
+      if (!pitch || pitch.toUpperCase() === 'REST') return;
+      audioEngine.playSingleNote(pitch, voice, transpose, 0.75);
+      setActivePitches([pitch]);
+      window.setTimeout(() => {
+        if (!audioEngine.getIsPlaying()) {
+          setActivePitches([]);
+        }
+      }, 420);
+    },
+    [activeNoteIndex, currentScore.notes, selectedNoteIndex, transpose, voice]
+  );
 
   const handlePressPianoKey = useCallback(
     (pitch: string) => {
@@ -236,6 +312,11 @@ export default function App() {
     [currentScore.notes, tempo]
   );
 
+  const currentBeatVoices = useMemo(() => {
+    const idx = activeNoteIndex ?? selectedNoteIndex ?? 0;
+    return currentScore.notes[idx]?.voices;
+  }, [activeNoteIndex, currentScore.notes, selectedNoteIndex]);
+
   const scoreHeaderMeta = (
     <div className="flex flex-wrap items-baseline justify-between gap-2">
       <div>
@@ -243,7 +324,9 @@ export default function App() {
           {currentScore.title}
         </h2>
         <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#66635C]">
-          <span className="capitalize">{currentScore.clef} clef</span>
+          <span className={isSatbScore ? 'font-semibold text-[#2451D6]' : 'capitalize'}>
+            {isSatbScore ? 'SATB 4-Part' : `${currentScore.clef} clef`}
+          </span>
           <span aria-hidden="true">·</span>
           <span>{currentScore.keySignature}</span>
           <span aria-hidden="true">·</span>
@@ -251,18 +334,23 @@ export default function App() {
           <span aria-hidden="true">·</span>
           <span className="font-mono tabular-nums">{tempo} BPM</span>
           <span aria-hidden="true">·</span>
-          <span className="font-mono tabular-nums">{currentScore.notes.length} notes</span>
+          <span className="font-mono tabular-nums">
+            {currentScore.notes.length} {isSatbScore ? 'beats' : 'notes'}
+          </span>
         </div>
       </div>
     </div>
   );
+
+  const keyboardStartOctave =
+    isSatbScore || currentScore.clef === 'bass' ? 2 : 3;
+  const keyboardOctaveCount = isSatbScore ? 4 : 3;
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F8F7F4] text-[#171614]">
       {/* Strict 3-Zone Top Bar (52px on mobile, 64px on desktop) */}
       <header className="sticky top-0 z-30 h-[52px] lg:h-16 border-b border-[#E6E3DC] bg-[#F8F7F4]/92 backdrop-blur-md">
         <div className="mx-auto flex h-full max-w-7xl items-center justify-between gap-8 px-4 sm:px-6 lg:px-8">
-          {/* Zone 1: Single-element Brand Wordmark */}
           <button
             type="button"
             onClick={() => setActiveTab('scanner')}
@@ -271,7 +359,6 @@ export default function App() {
             Notelens
           </button>
 
-          {/* Zone 2: Clean Desktop Navigation Links */}
           <nav
             aria-label="Primary navigation"
             className="hidden lg:flex items-center gap-7 text-sm font-medium text-[#5C5952]"
@@ -301,7 +388,6 @@ export default function App() {
             ))}
           </nav>
 
-          {/* Zone 3: Single Primary Action (Install PWA or Play/Pause shortcut) */}
           <div className="flex items-center gap-3 shrink-0">
             <PWAInstallButton />
             <button
@@ -317,22 +403,18 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main Content Area (padded above fixed mobile bottom nav) */}
+      {/* Main Content Area */}
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 sm:px-6 lg:px-8 pt-5 pb-24 lg:pb-12">
-        {/* VIEW 1: SCANNER (Mobile: Camera + Quick Player | Desktop: Full 2-Column Live Studio) */}
         {activeTab === 'scanner' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
-            {/* Left Column: Real-Time Camera Viewfinder */}
             <div className="lg:col-span-5 flex flex-col gap-4">
-              <div className="flex items-baseline justify-between gap-4">
-                <div>
-                  <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-[#171614]">
-                    Sheet Music Scanner
-                  </h1>
-                  <p className="mt-1 text-sm text-[#66635C]">
-                    Scan printed music with your camera and hear the notes instantly.
-                  </p>
-                </div>
+              <div>
+                <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-[#171614]">
+                  Sheet Music Scanner
+                </h1>
+                <p className="mt-1 text-sm text-[#66635C]">
+                  Scan single-staff melodies or 4-part SATB choral sheets and hear every voice.
+                </p>
               </div>
 
               <CameraScanner
@@ -343,7 +425,6 @@ export default function App() {
               />
             </div>
 
-            {/* Right Column: Live Scanned Score & Audio Player */}
             <div className="lg:col-span-7 flex flex-col gap-4">
               {scoreHeaderMeta}
 
@@ -355,10 +436,23 @@ export default function App() {
                 selectedNoteIndex={selectedNoteIndex}
                 transpose={transpose}
                 showNoteLabels={showNoteLabels}
+                satbMix={satbMix}
                 onSelectNote={handleSelectNote}
                 onUpdateNote={handleUpdateNote}
                 onDeleteNote={handleDeleteNote}
               />
+
+              {isSatbScore && (
+                <SatbMixer
+                  mix={satbMix}
+                  currentVoices={currentBeatVoices}
+                  transpose={transpose}
+                  onToggleSolo={handleToggleSolo}
+                  onToggleMute={handleToggleMute}
+                  onResetMix={handleResetMix}
+                  onAuditionPart={handleAuditionPart}
+                />
+              )}
 
               <PlaybackControls
                 isPlaying={isPlaying}
@@ -386,15 +480,14 @@ export default function App() {
               <PianoKeyboard
                 activePitches={activePitches}
                 transpose={transpose}
-                startOctave={currentScore.clef === 'bass' ? 2 : 3}
-                octaveCount={3}
+                startOctave={keyboardStartOctave}
+                octaveCount={keyboardOctaveCount}
                 onPressKey={handlePressPianoKey}
               />
             </div>
           </div>
         )}
 
-        {/* VIEW 2: DEDICATED SCORE STUDIO (Full-width staff, editing, transport & keyboard) */}
         {activeTab === 'score' && (
           <div className="flex flex-col gap-5 max-w-5xl mx-auto">
             <div className="flex flex-wrap items-end justify-between gap-4">
@@ -423,10 +516,23 @@ export default function App() {
               selectedNoteIndex={selectedNoteIndex}
               transpose={transpose}
               showNoteLabels={showNoteLabels}
+              satbMix={satbMix}
               onSelectNote={handleSelectNote}
               onUpdateNote={handleUpdateNote}
               onDeleteNote={handleDeleteNote}
             />
+
+            {isSatbScore && (
+              <SatbMixer
+                mix={satbMix}
+                currentVoices={currentBeatVoices}
+                transpose={transpose}
+                onToggleSolo={handleToggleSolo}
+                onToggleMute={handleToggleMute}
+                onResetMix={handleResetMix}
+                onAuditionPart={handleAuditionPart}
+              />
+            )}
 
             <PlaybackControls
               isPlaying={isPlaying}
@@ -454,14 +560,13 @@ export default function App() {
             <PianoKeyboard
               activePitches={activePitches}
               transpose={transpose}
-              startOctave={currentScore.clef === 'bass' ? 2 : 3}
-              octaveCount={3}
+              startOctave={keyboardStartOctave}
+              octaveCount={keyboardOctaveCount}
               onPressKey={handlePressPianoKey}
             />
           </div>
         )}
 
-        {/* VIEW 3: SAVED SCORES & PRACTICE LIBRARY */}
         {activeTab === 'library' && (
           <div className="max-w-4xl mx-auto">
             <ScoreLibrary
@@ -475,7 +580,7 @@ export default function App() {
         )}
       </main>
 
-      {/* Mobile Fixed Bottom Tab Bar (Thumb-Zone Navigation, 60px height -> total sticky <= 15%) */}
+      {/* Mobile Fixed Bottom Tab Bar */}
       <nav
         aria-label="Mobile navigation"
         className="fixed bottom-0 left-0 right-0 z-40 border-t border-[#E6E3DC] bg-[#F8F7F4]/95 backdrop-blur-md pb-safe lg:hidden"
